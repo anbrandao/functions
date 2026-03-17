@@ -1,0 +1,880 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudgames
+---
+# ========== SECRETS (usando exatamente o que você enviou) ==========
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rabbitmq-secret
+  namespace: cloudgames
+type: Opaque
+stringData:
+  RABBITMQ_DEFAULT_USER: "andre.brandao"
+  RABBITMQ_DEFAULT_PASS: "Gygdyue3@"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: users-db-secret
+  namespace: cloudgames
+type: Opaque
+stringData:
+  SA_PASSWORD: "Your_password123"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: catalog-db-secret
+  namespace: cloudgames
+type: Opaque
+stringData:
+  SA_PASSWORD: "Your_password123"
+  ConnectionStrings__Default: "Server=catalog-db;Database=Catalog;User Id=sa;Password=Your_password123;TrustServerCertificate=True"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: users-api-secret
+  namespace: cloudgames
+type: Opaque
+stringData:
+  RabbitMQ__Username: "andre.brandao"
+  RabbitMQ__Password: "Gygdyue3@"
+  Jwt__SymmetricSecurityKey: "J8p83mC5qXGzfxcC72hVbO2uJQnJxM6tJQmYpX3jJk8="
+  ConnectionStrings__Default: "Server=users-db;Database=Users;User Id=sa;Password=Your_password123;TrustServerCertificate=True"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: catalog-api-secret
+  namespace: cloudgames
+type: Opaque
+stringData:
+  RabbitMQ__Username: "andre.brandao"
+  RabbitMQ__Password: "Gygdyue3@"
+  Jwt__SymmetricSecurityKey: "J8p83mC5qXGzfxcC72hVbO2uJQnJxM6tJQmYpX3jJk8="
+  ConnectionStrings__Default: "Server=catalog-db;Database=Catalog;User Id=sa;Password=Your_password123;TrustServerCertificate=True"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: payments-api-secret
+  namespace: cloudgames
+type: Opaque
+stringData:
+  RabbitMQ__Username: "andre.brandao"
+  RabbitMQ__Password: "Gygdyue3@"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: notifications-api-secret
+  namespace: cloudgames
+type: Opaque
+stringData:
+  RabbitMQ__Username: "andre.brandao"
+  RabbitMQ__Password: "Gygdyue3@"
+---
+# ========== CONFIGMAPS ==========
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalog-api-config
+  namespace: cloudgames
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  RabbitMQ__Host: "rabbitmq"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notifications-api-config
+  namespace: cloudgames
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  RabbitMQ__Host: "rabbitmq"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: payments-api-config
+  namespace: cloudgames
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  RabbitMQ__Host: "rabbitmq"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: users-api-config
+  namespace: cloudgames
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  RabbitMQ__Host: "rabbitmq"
+---
+# ========== DEPLOYMENTS, PVCs e SERVICES ==========
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-api
+  namespace: cloudgames
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: catalog-api
+  template:
+    metadata:
+      labels:
+        app: catalog-api
+    spec:
+      initContainers:
+        - name: fix-perms-dpkeys
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /home/app/.aspnet/DataProtection-Keys
+              chown -R 10001:0 /home/app/.aspnet/DataProtection-Keys || true
+              chmod -R 0777 /home/app/.aspnet/DataProtection-Keys || true
+          volumeMounts:
+            - name: dp-keys
+              mountPath: /home/app/.aspnet/DataProtection-Keys
+      containers:
+        - name: catalog-api
+          image: ancbrandao.azurecr.io/cloudgames/catalog-api:v0.1.f
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://0.0.0.0:8080"
+          envFrom:
+            - configMapRef:
+                name: catalog-api-config
+            - secretRef:
+                name: catalog-api-secret
+          volumeMounts:
+            - name: dp-keys
+              mountPath: /home/app/.aspnet/DataProtection-Keys
+          startupProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+      volumes:
+        - name: dp-keys
+          persistentVolumeClaim:
+            claimName: catalog-api-dpkeys-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: catalog-api-dpkeys-pvc
+  namespace: cloudgames
+spec:
+  storageClassName: managed-csi
+  accessModes: [ "ReadWriteOnce" ]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-api
+  namespace: cloudgames
+spec:
+  type: LoadBalancer
+  selector:
+    app: catalog-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-db
+  namespace: cloudgames
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: catalog-db
+  template:
+    metadata:
+      labels:
+        app: catalog-db
+    spec:
+      securityContext:
+        fsGroup: 10001
+        fsGroupChangePolicy: Always
+      containers:
+        - name: mssql
+          image: mcr.microsoft.com/mssql/server:2022-latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 1433
+          env:
+            - name: ACCEPT_EULA
+              value: "Y"
+            - name: SA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: catalog-db-secret
+                  key: SA_PASSWORD
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: mssql-data
+              mountPath: /var/opt/mssql
+          readinessProbe:
+            tcpSocket: { port: 1433 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 12
+          livenessProbe:
+            tcpSocket: { port: 1433 }
+            initialDelaySeconds: 40
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+      volumes:
+        - name: mssql-data
+          persistentVolumeClaim:
+            claimName: catalog-db-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: catalog-db-pvc
+  namespace: cloudgames
+spec:
+  storageClassName: managed-csi
+  accessModes: [ "ReadWriteOnce" ]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-db
+  namespace: cloudgames
+spec:
+  type: ClusterIP
+  selector:
+    app: catalog-db
+  ports:
+    - name: sql
+      port: 1433
+      targetPort: 1433
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notifications-api
+  namespace: cloudgames
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: notifications-api
+  template:
+    metadata:
+      labels:
+        app: notifications-api
+    spec:
+      initContainers:
+        - name: fix-perms-dpkeys
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /home/app/.aspnet/DataProtection-Keys
+              chown -R 10001:0 /home/app/.aspnet/DataProtection-Keys || true
+              chmod -R 0777 /home/app/.aspnet/DataProtection-Keys || true
+          volumeMounts:
+            - name: dp-keys
+              mountPath: /home/app/.aspnet/DataProtection-Keys
+      containers:
+        - name: notifications-api
+          image: ancbrandao.azurecr.io/cloudgames/notifications-api:v0.1.f
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://0.0.0.0:8080"
+          envFrom:
+            - configMapRef:
+                name: notifications-api-config
+            - secretRef:
+                name: notifications-api-secret
+          volumeMounts:
+            - name: dp-keys
+              mountPath: /home/app/.aspnet/DataProtection-Keys
+          startupProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+      volumes:
+        - name: dp-keys
+          persistentVolumeClaim:
+            claimName: notifications-api-dpkeys-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: notifications-api-dpkeys-pvc
+  namespace: cloudgames
+spec:
+  storageClassName: managed-csi
+  accessModes: [ "ReadWriteOnce" ]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notifications-api
+  namespace: cloudgames
+spec:
+  type: LoadBalancer
+  selector:
+    app: notifications-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-api
+  namespace: cloudgames
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: payments-api
+  template:
+    metadata:
+      labels:
+        app: payments-api
+    spec:
+      initContainers:
+        - name: fix-perms-dpkeys
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /home/app/.aspnet/DataProtection-Keys
+              chown -R 10001:0 /home/app/.aspnet/DataProtection-Keys || true
+              chmod -R 0777 /home/app/.aspnet/DataProtection-Keys || true
+          volumeMounts:
+            - name: dp-keys
+              mountPath: /home/app/.aspnet/DataProtection-Keys
+      containers:
+        - name: payments-api
+          image: ancbrandao.azurecr.io/cloudgames/payments-api:v0.1.f
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://0.0.0.0:8080"
+          envFrom:
+            - configMapRef:
+                name: payments-api-config
+            - secretRef:
+                name: payments-api-secret
+          volumeMounts:
+            - name: dp-keys
+              mountPath: /home/app/.aspnet/DataProtection-Keys
+          startupProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+      volumes:
+        - name: dp-keys
+          persistentVolumeClaim:
+            claimName: payments-api-dpkeys-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: payments-api-dpkeys-pvc
+  namespace: cloudgames
+spec:
+  storageClassName: managed-csi
+  accessModes: [ "ReadWriteOnce" ]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-api
+  namespace: cloudgames
+spec:
+  type: LoadBalancer
+  selector:
+    app: payments-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rabbitmq
+  namespace: cloudgames
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:3.10-management
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5672
+            - containerPort: 15672
+          env:
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: RABBITMQ_DEFAULT_USER
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: RABBITMQ_DEFAULT_PASS
+          volumeMounts:
+            - name: rabbitmq-data
+              mountPath: /var/lib/rabbitmq
+          readinessProbe:
+            tcpSocket: { port: 5672 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: 5672 }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: rabbitmq-data
+          persistentVolumeClaim:
+            claimName: rabbitmq-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rabbitmq-pvc
+  namespace: cloudgames
+spec:
+  storageClassName: managed-csi
+  accessModes: [ "ReadWriteOnce" ]
+  resources:
+    requests:
+      storage: 5Gi
+---
+# Service interno para uso dentro do cluster (APIs)
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: cloudgames
+spec:
+  selector:
+    app: rabbitmq
+  type: ClusterIP
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: 5672
+    - name: mgmt
+      port: 15672
+      targetPort: 15672
+---
+# LoadBalancer interno para acesso pela Function App (via VNet Integration)
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-lb
+  namespace: cloudgames
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+spec:
+  type: LoadBalancer
+  selector:
+    app: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: 5672
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: users-api
+  namespace: cloudgames
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: users-api
+  template:
+    metadata:
+      labels:
+        app: users-api
+    spec:
+      initContainers:
+        - name: fix-perms-dpkeys
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /home/app/.aspnet/DataProtection-Keys
+              chown -R 10001:0 /home/app/.aspnet/DataProtection-Keys || true
+              chmod -R 0777 /home/app/.aspnet/DataProtection-Keys || true
+          volumeMounts:
+            - name: dp-keys
+              mountPath: /home/app/.aspnet/DataProtection-Keys
+      containers:
+        - name: users-api
+          image: ancbrandao.azurecr.io/cloudgames/users-api:v0.1.f
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            - name: ASPNETCORE_URLS
+              value: "http://0.0.0.0:8080"
+          envFrom:
+            - configMapRef:
+                name: users-api-config
+            - secretRef:
+                name: users-api-secret
+          volumeMounts:
+            - name: dp-keys
+              mountPath: /home/app/.aspnet/DataProtection-Keys
+          startupProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket: { port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+      volumes:
+        - name: dp-keys
+          persistentVolumeClaim:
+            claimName: users-api-dpkeys-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: users-api-dpkeys-pvc
+  namespace: cloudgames
+spec:
+  storageClassName: managed-csi
+  accessModes: [ "ReadWriteOnce" ]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: users-api
+  namespace: cloudgames
+spec:
+  type: LoadBalancer
+  selector:
+    app: users-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: users-db
+  namespace: cloudgames
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: users-db
+  template:
+    metadata:
+      labels:
+        app: users-db
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        fsGroup: 10001
+        fsGroupChangePolicy: Always
+      containers:
+        - name: mssql
+          image: mcr.microsoft.com/mssql/server:2022-latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 1433
+          env:
+            - name: ACCEPT_EULA
+              value: "Y"
+            - name: SA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: users-db-secret
+                  key: SA_PASSWORD
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: mssql-data
+              mountPath: /var/opt/mssql
+          readinessProbe:
+            tcpSocket: { port: 1433 }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket: { port: 1433 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "1Gi"
+            limits:
+              cpu: "1"
+              memory: "2Gi"
+      volumes:
+        - name: mssql-data
+          persistentVolumeClaim:
+            claimName: users-db-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: users-db-pvc
+  namespace: cloudgames
+spec:
+  storageClassName: managed-csi
+  accessModes: [ "ReadWriteOnce" ]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: users-db
+  namespace: cloudgames
+spec:
+  type: ClusterIP
+  selector:
+    app: users-db
+  ports:
+    - name: sql
+      port: 1433
+      targetPort: 1433
+
+
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-topology-script
+  namespace: cloudgames
+data:
+  bootstrap.sh: |
+    #!/bin/sh
+    set -euo pipefail
+
+    echo "[rabbitmq-topology] Aguardando RabbitMQ Management em http://${RABBITMQ_HOST}:${RABBITMQ_MGMT_PORT} ..."
+    # espera o management responder OK
+    until curl -s -u "${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}" \
+      "http://${RABBITMQ_HOST}:${RABBITMQ_MGMT_PORT}/api/overview" >/dev/null; do
+      echo "[rabbitmq-topology] aguardando..."
+      sleep 3
+    done
+
+    # baixa o rabbitmqadmin do proprio management
+    if [ ! -f /usr/local/bin/rabbitmqadmin ]; then
+      echo "[rabbitmq-topology] Baixando rabbitmqadmin ..."
+      curl -s -u "${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}" \
+        "http://${RABBITMQ_HOST}:${RABBITMQ_MGMT_PORT}/cli/rabbitmqadmin" \
+        -o /usr/local/bin/rabbitmqadmin
+      chmod +x /usr/local/bin/rabbitmqadmin
+    fi
+
+    RABBITMQ_ADMIN="/usr/local/bin/rabbitmqadmin \
+      --host=${RABBITMQ_HOST} \
+      --port=${RABBITMQ_MGMT_PORT} \
+      --username=${RABBITMQ_DEFAULT_USER} \
+      --password=${RABBITMQ_DEFAULT_PASS} \
+      --vhost=${RABBITMQ_VHOST}"
+
+    echo "[rabbitmq-topology] Declarando topology (idempotente)..."
+
+    # ===========================================================
+    # 1) ORDER PLACED (publicado por microservico, consumido por Function)
+    # Exchange de eventos de pedidos
+    $RABBITMQ_ADMIN declare exchange name=orders type=topic durable=true
+    # Fila para Function: orders.order-placed
+    $RABBITMQ_ADMIN declare queue name=orders.order-placed durable=true
+    # Binding: exchange 'orders' -> fila 'orders.order-placed' usando routing key 'order-placed'
+    $RABBITMQ_ADMIN declare binding source=orders destination=orders.order-placed routing_key=order-placed
+
+    # ===========================================================
+    # 2) PAYMENT PROCESSED (produzido pela Function, consumido por Functions)
+    # A sua Function ja publica DIRETO na fila 'payments.payment-processed'.
+    # Ainda assim, criamos a exchange 'payments' e o binding para permitir publish via MassTransit no futuro.
+    $RABBITMQ_ADMIN declare exchange name=payments type=topic durable=true
+    $RABBITMQ_ADMIN declare queue name=payments.payment-processed durable=true
+    $RABBITMQ_ADMIN declare binding source=payments destination=payments.payment-processed routing_key=payment-processed
+
+    # ===========================================================
+    # 3) USER CREATED (publicado pelo users-api via MassTransit, consumido por Function)
+    $RABBITMQ_ADMIN declare exchange name=users type=topic durable=true
+    $RABBITMQ_ADMIN declare queue name=users.user-created durable=true
+    $RABBITMQ_ADMIN declare binding source=users destination=users.user-created routing_key=user-created
+
+    echo "[rabbitmq-topology] Topology criada com sucesso."
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rabbitmq-topology
+  namespace: cloudgames
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: rabbitmqadmin
+          image: python:3.11-alpine
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -lc
+            - |
+              set -e
+              apk add --no-cache curl
+              /scripts/bootstrap.sh
+          env:
+            - name: RABBITMQ_HOST
+              value: "rabbitmq"        # Service ClusterIP do seu RabbitMQ
+            - name: RABBITMQ_MGMT_PORT
+              value: "15672"           # Porta do management
+            - name: RABBITMQ_VHOST
+              value: "/"               # ajuste se usar outro vhost
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: RABBITMQ_DEFAULT_USER
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: RABBITMQ_DEFAULT_PASS
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+      volumes:
+        - name: script
+          configMap:
+            name: rabbitmq-topology-script
+            defaultMode: 0755

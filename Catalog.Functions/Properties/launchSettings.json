@@ -1,0 +1,15 @@
+{
+  "profiles": {
+    "Catalog.Functions": {
+      "commandName": "Project",
+      "commandLineArgs": "--port 7182"
+    },
+    "Container (Dockerfile)": {
+      "commandName": "Docker",
+      "launchUrl": "{Scheme}://{ServiceHost}:{ServicePort}",
+      "containerRunArguments": "--init",
+      "httpPort": 33922,
+      "useSSL": false
+    }
+  }
+}

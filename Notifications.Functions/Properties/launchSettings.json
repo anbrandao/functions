@@ -1,0 +1,15 @@
+{
+  "profiles": {
+    "Notifications.Functions": {
+      "commandName": "Project",
+      "commandLineArgs": "--port 7050"
+    },
+    "Container (Dockerfile)": {
+      "commandName": "Docker",
+      "launchUrl": "{Scheme}://{ServiceHost}:{ServicePort}",
+      "containerRunArguments": "--init",
+      "httpPort": 32562,
+      "useSSL": false
+    }
+  }
+}
